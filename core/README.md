@@ -234,6 +234,32 @@ key that already painted.
 while a new key loads; a seed is the *same key's* partial value. Infinite and realtime resources
 do not take a seed.
 
+### Keep a detail visible during an exit animation
+
+When a route drops its ID while the detail is still mounted, pass `keepPreviousKey` to
+`.suspend()`. The reader keeps its last committed key without starting a request.
+
+```tsx
+import { keepPreviousKey } from '@comwit/state'
+import { useParams } from 'next/navigation'
+
+function ProductScreen() {
+  const { id } = useParams<{ id?: string }>()
+  const detail = useCatalog((s) => s.detail.suspend(id ?? keepPreviousKey))
+  if (detail.data === null) return detail.isSuccess ? <ProductNotFound /> : null
+  if (detail.isPartial) return <Product summary={detail.data} />
+  return <Product summary={detail.data} reviews={detail.data.reviews} />
+}
+```
+
+A seed can still upgrade during exit, including to a genuine `null` result. A real ID B
+immediately selects B. Each hook tracks its own keys, so another screen can read B while
+the outgoing screen reads A. If you call `.suspend()` several times on the same query in one
+selector, keep the call order stable or use separate hooks.
+
+Before the first committed key the reader returns idle `initialData` without suspending.
+An explicit `.suspend(undefined)` still reads the `undefined` key on queries that accept it.
+
 ### Slow initial loading
 
 Set `slowLoadingMs: 500` on `query()` or `local.query()` and read `isSlowLoading` through the usual

@@ -7,6 +7,7 @@ export {
   silent,
   ComwitProvider,
   keepPreviousData,
+  keepPreviousKey,
   query,
   local,
   persist,

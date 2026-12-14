@@ -43,6 +43,8 @@ export type {
   DependentQueryOptions,
 } from './types'
 
+export { keepPreviousKey } from './types'
+
 // Descriptor factory + helpers
 export { query, isResourceDescriptor, keepPreviousData } from './descriptor'
 

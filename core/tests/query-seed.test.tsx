@@ -2,7 +2,16 @@
 import React, { Component, Suspense, type ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { action, ComwitProvider, create, model, query, useAction, useModel } from '../src'
+import {
+  action,
+  ComwitProvider,
+  create,
+  keepPreviousKey,
+  model,
+  query,
+  useAction,
+  useModel,
+} from '../src'
 import type { Model } from '../src/core/model'
 
 type Summary = { id: string; title: string }
@@ -153,6 +162,170 @@ const flags = () => screen.getByTestId('flags').textContent
 afterEach(() => {
   cleanup()
   document.body.innerHTML = ''
+})
+
+describe('suspend(id ?? keepPreviousKey)', () => {
+  function setupExit() {
+    const { useCatalog, request, queryFn, seed } = setup()
+    function Reader({ name, id }: { name: string; id?: string }) {
+      const { detail } = useCatalog((s) => ({ detail: s.detail.suspend(id ?? keepPreviousKey) }))
+      const label = detail.isPartial
+        ? detail.data.title
+        : (detail.data?.description ?? (detail.isSuccess ? 'not found' : 'idle'))
+      return <div data-testid={name}>{label}</div>
+    }
+    function App({ id, other }: { id?: string; other?: string }) {
+      return (
+        <ComwitProvider>
+          <Suspense fallback="loading">
+            <Reader name="first" id={id} />
+            <Reader name="second" id={other} />
+          </Suspense>
+        </ComwitProvider>
+      )
+    }
+    return { App, request, queryFn, seed }
+  }
+
+  test('keeps a seed through exit and accepts the upgrade, including a real null for B', async () => {
+    const { App, request, queryFn, seed } = setupExit()
+    const { rerender } = await renderAsync(<App id="a" />)
+    expect(screen.getByTestId('second').textContent).toBe('idle')
+    rerender(<App />)
+    expect(screen.getByTestId('first').textContent).toBe('Alpha')
+    expect(screen.queryByText('loading')).toBeNull()
+    await act(async () => request('a').resolve(fullDetail('a')))
+    expect(screen.getByTestId('first').textContent).toBe('a description')
+
+    rerender(<App id="b" />)
+    expect(screen.getByTestId('first').textContent).toBe('Beta')
+    rerender(<App />)
+    await act(async () => request('b').resolve(null))
+    expect(screen.getByTestId('first').textContent).toBe('not found')
+    expect(screen.getByTestId('second').textContent).toBe('idle')
+    expect(queryFn.mock.calls.map(([id]) => id)).toEqual(['a', 'b'])
+    expect(seed.mock.calls.every(([id]) => id === 'a' || id === 'b')).toBe(true)
+  })
+
+  test('keeps two readers independent when the inactive seed upgrades last', async () => {
+    const { App, request, queryFn } = setupExit()
+    const { rerender } = await renderAsync(<App id="a" other="b" />)
+    await act(async () => request('b').resolve(fullDetail('b')))
+    rerender(<App />)
+    expect(screen.getByTestId('first').textContent).toBe('Alpha')
+    expect(screen.getByTestId('second').textContent).toBe('b description')
+    await act(async () => request('a').resolve(fullDetail('a')))
+    expect(screen.getByTestId('first').textContent).toBe('a description')
+    expect(screen.getByTestId('second').textContent).toBe('b description')
+    expect(queryFn.mock.calls.map(([id]) => id)).toEqual(['a', 'b'])
+  })
+
+  test('a rejected inactive upgrade keeps its own seed during exit', async () => {
+    const { App, request } = setupExit()
+    const { rerender } = await renderAsync(<App id="a" other="b" />)
+    rerender(<App />)
+    await act(async () => request('a').reject(new Error('offline')))
+    expect(screen.getByTestId('first').textContent).toBe('Alpha')
+    expect(screen.getByTestId('second').textContent).toBe('Beta')
+  })
+
+  test('an explicit key after exit does not resume a different reader’s pin', async () => {
+    const { App, request, queryFn } = setupExit()
+    const { rerender } = await renderAsync(<App id="a" other="b" />)
+    await act(async () => {
+      request('a').resolve(fullDetail('a'))
+      request('b').resolve(fullDetail('b'))
+    })
+    rerender(<App other="b" />)
+    await act(async () => rerender(<App id="a" other="b" />))
+    expect(screen.getByTestId('first').textContent).toBe('a description')
+    expect(queryFn.mock.calls.map(([id]) => id)).toEqual(['a', 'b', 'a'])
+  })
+
+  test('ignores a suspended transition to an uncommitted key', async () => {
+    const { App, request, queryFn } = setupExit()
+    const { rerender } = await renderAsync(<App id="a" />)
+    await act(async () => request('a').resolve(fullDetail('a')))
+    await act(async () => {
+      React.startTransition(() => rerender(<App id="c" />))
+    })
+    expect(queryFn.mock.calls.map(([id]) => id)).toEqual(['a', 'c'])
+    rerender(<App />)
+    expect(screen.getByTestId('first').textContent).toBe('a description')
+    await act(async () => request('c').resolve(fullDetail('c')))
+    expect(screen.getByTestId('first').textContent).toBe('a description')
+    expect(queryFn).toHaveBeenCalledTimes(2)
+  })
+
+  test('a remounted reader cannot inherit the previous screen’s cached key', async () => {
+    const { useCatalog, request, queryFn } = setup()
+    function Screen({ id }: { id?: string }) {
+      const detail = useCatalog((s) => s.detail.suspend(id ?? keepPreviousKey))
+      return <span>{detail.data?.title ?? 'idle'}</span>
+    }
+    const app = (id?: string) => (
+      <ComwitProvider>
+        <Screen key={id ?? 'new'} id={id} />
+      </ComwitProvider>
+    )
+    const { rerender } = await renderAsync(app('a'))
+    await act(async () => request('a').resolve(fullDetail('a')))
+    expect(screen.getByText('Alpha')).toBeDefined()
+    rerender(app())
+    expect(screen.getByText('idle')).toBeDefined()
+    expect(queryFn).toHaveBeenCalledOnce()
+  })
+
+  test('keeps separate calls in one selector aligned even if a slot starts empty', async () => {
+    const { useCatalog, queryFn } = setup()
+    function Pair({ a, b }: { a?: string; b?: string }) {
+      const [left, right] = useCatalog((s) => [
+        s.detail.suspend(a ?? keepPreviousKey),
+        s.detail.suspend(b ?? keepPreviousKey),
+      ])
+      return <span>{left.data?.title ?? 'idle'}/{right.data?.title ?? 'idle'}</span>
+    }
+    const pair = (a?: string, b?: string) => (
+      <ComwitProvider>
+        <Pair a={a} b={b} />
+      </ComwitProvider>
+    )
+    const { rerender } = await renderAsync(pair(undefined, 'b'))
+    rerender(pair())
+    expect(screen.getByText('idle/Beta')).toBeDefined()
+    rerender(pair('a'))
+    rerender(pair())
+    expect(screen.getByText('Alpha/Beta')).toBeDefined()
+    expect(queryFn.mock.calls.map(([id]) => id)).toEqual(['b', 'a'])
+  })
+
+  test('explicit undefined still requests its own key and can itself be retained', async () => {
+    const queryFn = vi.fn(async (id: string | undefined) => id ?? 'default')
+    const catalog = model({
+      detail: query<string, string | undefined>({ initialData: 'idle', queryFn }),
+    })
+    function Reader({ id }: { id: string | undefined | typeof keepPreviousKey }) {
+      const detail = useModel(catalog, (s) => s.detail.suspend(id))
+      return <span>{detail.data}</span>
+    }
+    const app = (id: string | undefined | typeof keepPreviousKey) => (
+      <ComwitProvider>
+        <Suspense fallback="loading">
+          <Reader id={id} />
+        </Suspense>
+      </ComwitProvider>
+    )
+    const { rerender } = await renderAsync(app(keepPreviousKey))
+    expect(screen.getByText('idle')).toBeDefined()
+    expect(queryFn).not.toHaveBeenCalled()
+    await act(async () => rerender(app('a')))
+    expect(screen.getByText('a')).toBeDefined()
+    await act(async () => rerender(app(undefined)))
+    expect(screen.getByText('default')).toBeDefined()
+    rerender(app(keepPreviousKey))
+    expect(screen.getByText('default')).toBeDefined()
+    expect(queryFn.mock.calls.map(([id]) => id)).toEqual(['a', undefined])
+  })
 })
 
 describe('query seed', () => {

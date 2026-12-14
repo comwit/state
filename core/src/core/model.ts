@@ -413,6 +413,8 @@ export function useModel<T extends object, R>(
         server && store.getServerSnapshot ? store.getServerSnapshot() : store.getSnapshot()
       const select = (raw: T, loads: QuerySelectorLoad[], mayInitialize: boolean) => {
         follow.followed = new Set()
+        follow.renderedSuspends = undefined
+        follow.retained = undefined
         const selectable =
           queryBag?.size && queryRegistry
             ? createQuerySelectorState(
@@ -479,6 +481,29 @@ export function useModel<T extends object, R>(
     .map((runtime) => runtime.path)
     .sort()
     .join('\u0000')
+
+  // Capture this render's reads. A later snapshot check or a discarded render must never
+  // change which keys the committed reader retains.
+  const suspended = follow.renderedSuspends
+  const retained = follow.retained
+  useCommitEffect(() => {
+    follow.committedSuspends = suspended
+    if (!retained) return
+    // An upgrade that settles while another key is active only writes its cache entry,
+    // so the proxy subscription alone would miss the new value.
+    let mounted = true
+    const refresh = () => {
+      if (mounted) rerender()
+    }
+    for (const { runtime, pending } of retained) {
+      // The reader is no longer an owner. Its next explicit key must win over a sibling's pin.
+      follow.owned.delete(runtime)
+      pending?.then(refresh, refresh)
+    }
+    return () => {
+      mounted = false
+    }
+  }, [follow, suspended, retained])
 
   // Followers hear confirms while visible. Layout effects run child-first, so a follower below
   // its owner is subscribed before the owner confirms and re-pins before paint; hiding a page

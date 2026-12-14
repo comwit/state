@@ -1,6 +1,12 @@
 import type { Model } from '../model'
 import type { SuspendStream } from './stream'
 
+/**
+ * Pass `id ?? keepPreviousKey` to .suspend() to keep reading this reader's last committed
+ * key without starting a request. Before the first key, this returns the idle initial state.
+ */
+export const keepPreviousKey = Symbol('comwit-keep-previous-key')
+
 export const RESOURCE_BRAND = Symbol('comwit-resource')
 export const RESOURCE_LIFECYCLE = Symbol('comwit-resource-lifecycle')
 export const RESOURCE_TYPE_OVERRIDE = Symbol('comwit-resource-type-override')
@@ -312,11 +318,11 @@ type ResourceSuspendController<TState, TArg> = [TArg] extends [void]
         /** Suspends on the `undefined` key: `suspend` must know its key during render. */
         suspend(): TState
         /** Suspends during render until the query resolves; `queryFn` also runs on the server. */
-        suspend(arg: TArg): TState
+        suspend(arg: TArg | typeof keepPreviousKey): TState
       }
     : {
         /** Suspends during render until the query resolves; `queryFn` also runs on the server. */
-        suspend(arg: TArg): TState
+        suspend(arg: TArg | typeof keepPreviousKey): TState
       }
 
 export type SelectableSingleResourceState<TData, TArg = void, TSeed = never> = [TSeed] extends [
