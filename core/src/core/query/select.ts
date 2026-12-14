@@ -11,6 +11,7 @@ import type {
   ResourceRuntimeState,
 } from './types'
 import {
+  keepPreviousKey,
   RESOURCE_ACTIVATE,
   RESOURCE_LOAD_ONLY,
   RESOURCE_SUSPEND_COMMIT,
@@ -59,11 +60,17 @@ type QuerySelectorView = Pick<QuerySelectorLoad, 'key' | 'arg' | 'seeded'> & {
   mode: QuerySelectorLoad['mode'] | 'follow'
 }
 
+type SuspendKeys = Map<ResourceRuntimeState, (QueryCacheKey | undefined)[]>
+
 /**
  * One `useModel()` instance's view of the query runtimes it reads. Argument-less reads resolve
  * through `pins` instead of the runtime-wide `activeKey`; owners record the key they confirmed.
  */
 export type QueryFollowContext = {
+  /** Each hook tracks .suspend() calls in order per runtime, independent of follower pins. */
+  committedSuspends?: SuspendKeys
+  renderedSuspends?: SuspendKeys
+  retained?: { runtime: ResourceRuntimeState; pending?: Promise<unknown> }[]
   /** Pinned key per runtime for this component's argument-less reads. */
   pins: QueryFollowerPins
   /** Weak handle registered on runtimes so pinned entries survive gc while the component lives. */
@@ -308,7 +315,30 @@ function createResourceSelector(
       return (...args: unknown[]) => {
         const hasArg = args.length > 0
         let arg = hasArg ? args[0] : undefined
-        let key = serializeResourceArg(descriptor, arg)
+        // Resolve the sentinel before serialization, staging or request preparation. A pin
+        // can move to another reader's key, and an abandoned render can stage a different key.
+        const retain = isSuspend && arg === keepPreviousKey
+        let key = retain ? undefined : serializeResourceArg(descriptor, arg)
+        if (isSuspend && runtime && follow?.collecting) {
+          const reads = (follow.renderedSuspends ??= new Map())
+          const keys = reads.get(runtime) ?? []
+          if (retain) {
+            key = follow.committedSuspends?.get(runtime)?.[keys.length]
+            const pending =
+              key === undefined ? undefined : selectorLoadsFor(registry, controller)?.get(key)
+            const retained = (follow.retained ??= [])
+            retained.push({ runtime, pending })
+          }
+          keys.push(key)
+          reads.set(runtime, keys)
+        }
+        if (retain || key === undefined) {
+          // Never derive a placeholder from another reader's active value.
+          const entry = key === undefined ? undefined : runtime?.cacheEntries.get(key)
+          if (entry && runtime?.activeKey === key) return state
+          if (entry?.hasQueried || entry?.state.isPartial === true) return entry.state
+          return Object.freeze({ ...descriptor.initialState })
+        }
         let owner = true
 
         if (!hasArg && !isSuspend && runtime && follow) {

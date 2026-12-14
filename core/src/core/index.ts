@@ -16,6 +16,7 @@ import { silent } from './silent'
 import { snapshot, isProxy, type Snapshotable } from './proxy'
 import {
   keepPreviousData,
+  keepPreviousKey,
   PlaceholderData,
   Query,
   QueryDefaultOptions,
@@ -114,6 +115,7 @@ export {
   query,
   local,
   keepPreviousData,
+  keepPreviousKey,
   persist,
   computed,
   initDevTools,

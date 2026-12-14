@@ -1,6 +1,7 @@
 import {
   action,
   create,
+  keepPreviousKey,
   local,
   model,
   query,
@@ -77,6 +78,28 @@ void [aliased, singleAliased, notPlain]
 
 const catalog = model({ list: query<Summary[]>({ initialData: [], queryFn: () => [] }), detail, detailNull, plain, noArg, count: 0 })
 const useCatalog = create(catalog, { actions: [] })
+
+function retainContract(id?: string) {
+  const result = useCatalog((state) => state.detail.suspend(id ?? keepPreviousKey))
+  if (result.isPartial) {
+    const title: string = result.data.title
+    const price: number | undefined = result.data.price
+    void [title, price]
+  } else {
+    const full: Detail | null = result.data
+    void full
+  }
+
+  const plain: Detail | null = useCatalog((s) => s.plain.suspend(keepPreviousKey)).data
+  void plain
+  // @ts-expect-error a missing required key still needs an explicit opt-in
+  useCatalog((s) => s.detail.suspend(id))
+  // @ts-expect-error only the exported sentinel is accepted
+  useCatalog((s) => s.detail.suspend(Symbol()))
+  // @ts-expect-error load does not accept the sentinel
+  useCatalog((s) => s.detail.load(keepPreviousKey))
+}
+void retainContract
 
 function selectorContract() {
   const result = useCatalog((state) => state.detail.suspend('a'))

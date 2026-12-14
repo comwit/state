@@ -595,7 +595,8 @@ export function createResourceAccessor(
     let entry: QueryCacheEntry | undefined
 
     if (key !== undefined && key !== runtime.activeKey) {
-      if (outgoing && outgoing.hasQueried && !outgoing.suspendNeedsCommit) {
+      // A retained reader may still be showing this key's seed while another key is active.
+      if (outgoing && (outgoing.hasQueried || tracksPartial) && !outgoing.suspendNeedsCommit) {
         updateCachedState(outgoing, state)
       }
       runtime.slowLoading?.reset()
@@ -699,7 +700,7 @@ export function createResourceAccessor(
 
   const settleEntryError = (entry: QueryCacheEntry, error: unknown) => {
     const next = structuredClone(
-      entry.hasQueried ? entry.state : descriptor.initialState
+      entry.hasQueried || entry.state.isPartial === true ? entry.state : descriptor.initialState
     ) as ResourceDataLike
     next.isLoading = false
     next.isFetching = false
