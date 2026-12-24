@@ -471,7 +471,7 @@ export function createResourceAccessor(
   /** Show a key's seed on the proxy: initial flags, the partial value, `isPartial: true`. */
   const paintSeed = (seed: unknown) => {
     runInternal(() => {
-      Object.assign(state, descriptor.initialState)
+      Object.assign(state, structuredClone(descriptor.initialState))
       state.data = seed
       state.isPartial = true
     })
